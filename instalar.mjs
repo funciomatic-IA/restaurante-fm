@@ -5,7 +5,7 @@
      node instalar.mjs clave        abre el paquete con la clave de instalación (se escribe en un archivo, no en el chat)
      node instalar.mjs ficha  --nombre "…" --correo "…" --whatsapp "…" [--dominio …] [--direccion "…"] [--horario "…"] [--lema "…"] [--mesas 12] [--logo ruta.png] [--icono ruta.png]
      node instalar.mjs probar       lo prende en esta computadora, con su propia base de prueba
-     node instalar.mjs entrar       abre el navegador para entrar a la cuenta de Cloudflare del negocio (salir: la cierra)
+     node instalar.mjs entrar       da una dirección y un código para abrir la cuenta de Cloudflare del negocio, desde el celular o aquí (salir: la cierra)
      node instalar.mjs publicar --cuenta <id>   lo pone en internet, en la cuenta de Cloudflare del negocio
      node instalar.mjs codigo       un código para que el dueño entre a su panel (dura 20 minutos)
      node instalar.mjs correos      guarda la llave de Resend del negocio, para que el código llegue solo a su correo
@@ -36,7 +36,9 @@ const ficha = () => (fs.existsSync(FICHA) ? json(FICHA) : null);
 const guardar = (f) => escribir(FICHA, JSON.stringify(f, null, 1) + "\n");
 const sql = (v) => (v === null || v === undefined || v === "" ? "NULL" : typeof v === "number" ? String(v) : "'" + String(v).replace(/'/g, "''") + "'");
 /* Su dirección: la de Cloudflare, y su dominio recién cuando ya contesta (antes, un QR impreso con él no abriría). */
-const casa = (f) => (f.dominio && f.en_dominio ? f.dominio : f.proyecto + ".pages.dev");
+/* La de Cloudflare se lee de su cuenta: si <proyecto>.pages.dev ya era de otro, le dan una parecida (f.nube). */
+const nube = (f) => f.nube || f.proyecto + ".pages.dev";
+const casa = (f) => (f.dominio && f.en_dominio ? f.dominio : nube(f));
 const versionEn = async (host) => { try { return (await (await fetch("https://" + host + "/version.json?x=" + Date.now())).json()).v || null; } catch (e) { return null; } };
 
 /* ---- 1 · EL PAQUETE Y SU CLAVE ---- */
@@ -93,7 +95,7 @@ export function hacerFicha(op) {
   for (const k of ["nombre", "direccion", "horario", "lema"]) pon(k, op[k]);
   if (!f.nombre) throw falla("Falta el nombre del negocio: --nombre \"…\"");
   if (nueva) { f.slug = slugDe(op.slug || f.nombre); f.proyecto = f.slug; if (f.slug.length < 3) throw falla("Dale una dirección corta: --slug la-esquina"); }
-  if (op.proyecto !== undefined) { if (f.base_id) throw falla("Su proyecto ya existe en Cloudflare: no se le cambia el nombre."); f.proyecto = slugDe(op.proyecto); }
+  if (op.proyecto !== undefined) { if (f.creado || f.base_id) throw falla("Su proyecto ya existe en Cloudflare: no se le cambia el nombre."); f.proyecto = slugDe(op.proyecto); }
   if (op.correo !== undefined) { f.correo = op.correo.trim().toLowerCase(); if (!/^[^@\s'"]+@[^@\s'"]+\.[a-z]{2,}$/.test(f.correo)) throw falla("Ese correo no parece un correo: " + op.correo); }
   if (!f.correo) throw falla("Falta el correo del dueño (con él entra a su panel): --correo …");
   if (op.whatsapp !== undefined) { const w = op.whatsapp.replace(/\D/g, ""); f.whatsapp = w.length === 9 ? "51" + w : w; if (!/^\d{10,15}$/.test(f.whatsapp)) throw falla("El WhatsApp va con sus 9 números."); }
@@ -147,7 +149,7 @@ export function armar({ prueba } = {}) {
   escribir(path.join(PUB, "manifest-" + f.slug + ".webmanifest"), JSON.stringify(M, null, 1));
   escribir(path.join(PUB, "manifest-" + f.slug + "-local.webmanifest"), JSON.stringify({ ...M, id: M.id + "-local", start_url: "/inicio?cliente=" + f.slug + "&app=1", description: "Mozo, cocina, caja y tu negocio, en un solo lugar" }, null, 1));
   const I = json(path.join(PUB, "datos/inquilinos.json")), yo = I.inquilinos[0];
-  Object.assign(yo, { nombre: f.nombre, dominios: [...new Set([f.dominio, f.dominio && "www." + f.dominio, f.proyecto + ".pages.dev", prueba && f.slug + ".localhost"].filter(Boolean))], dominio_principal: casa(f) });
+  Object.assign(yo, { nombre: f.nombre, dominios: [...new Set([f.dominio, f.dominio && "www." + f.dominio, nube(f), prueba && f.slug + ".localhost"].filter(Boolean))], dominio_principal: casa(f) });
   escribir(path.join(PUB, "datos/inquilinos.json"), JSON.stringify(I, null, 1) + "\n");
   escribir(path.join(ARM, "wrangler.toml"), ["# " + f.nombre + " · armado por Restaurante FM. No se edita a mano: se vuelve a armar.", "name = \"" + f.proyecto + "\"", "pages_build_output_dir = \"publico\"", "compatibility_date = \"2026-09-01\"", "",
     "[[d1_databases]]", "binding = \"DB\"", "database_name = \"" + f.proyecto + "\"", "database_id = \"" + (f.base_id || "00000000-0000-0000-0000-000000000000") + "\"", ""].join("\n"));
@@ -171,7 +173,7 @@ const W = process.env.FM_WRANGLER || "npx --yes wrangler@4", q = (x) => "\"" + S
    escribe con npx: en un Windows nuevo, PowerShell no lo deja correr. */
 function ambiente(f) {
   const g = f || ficha(); if (!g) return process.env;
-  const d = path.join(process.env.FM_SESIONES || path.join(os.homedir(), ".funciomatic", "sesiones"), g.proyecto); fs.mkdirSync(d, { recursive: true });
+  const d = path.join(process.env.FM_SESIONES || path.join(os.homedir(), ".funciomatic", "sesiones"), g.slug); fs.mkdirSync(d, { recursive: true });
   return { ...process.env, XDG_CONFIG_HOME: d, WRANGLER_HIDE_BANNER: "true", WRANGLER_SEND_METRICS: "false", ...(g.cuenta ? { CLOUDFLARE_ACCOUNT_ID: g.cuenta } : {}) };
 }
 const aLaVista = (args, f) => spawnSync(W + " " + args, { cwd: AQUI, shell: true, stdio: "inherit", env: ambiente(f) }).status === 0;
@@ -187,11 +189,13 @@ function entrar() {
   const f = ficha(); if (!f) throw falla("Primero la ficha del negocio: node instalar.mjs ficha …");
   let c = abierta();
   if (!c) {
-    di("Se abre el navegador. La persona entra con la cuenta de Cloudflare DEL NEGOCIO y toca «Allow».");
-    if (!aLaVista("login", f) || !(c = abierta())) throw falla("No se llegó a entrar. Vuelve a correr: node instalar.mjs entrar");
+    /* Con código y no con la ventana de siempre: esa da 2 minutos y solo vale en esta computadora. Así el dueño lo aprueba en su celular, donde ya tiene su cuenta abierta. Y no se abre solo el navegador de aquí: puede tener abierta la cuenta de otro. */
+    di("La persona abre la dirección que sale abajo —en su celular o aquí—, entra con la cuenta de Cloudflare DEL NEGOCIO, revisa que el código sea el mismo y toca «Allow». Tiene 5 minutos.");
+    if (!aLaVista("login --device --browser=false", f) || !(c = abierta())) throw falla("No se llegó a entrar. Vuelve a correr: node instalar.mjs entrar");
   }
-  if (c.some((x) => esLaCasa(x.id))) throw falla("Esa es la cuenta de FuncioMatic y el negocio va en la suya. Ciérrala con: node instalar.mjs salir   y entra con la de él.");
-  di("✓ Cuenta abierta para " + f.nombre + ": " + c.map((x) => x.name).join(", ") + "\n  Si no es la del negocio: node instalar.mjs salir\n  Sigue: node instalar.mjs publicar");
+  const suyas = c.filter((x) => !esLaCasa(x.id));
+  if (!suyas.length) { aLaVista("logout", f); throw falla("Esa es la cuenta de FuncioMatic y el negocio va en la suya. Ya la cerré aquí: vuelve a correr «node instalar.mjs entrar» y apruébalo donde esté abierta la del negocio."); }
+  di("✓ Cuenta abierta para " + f.nombre + ": " + suyas.map((x) => x.name).join(", ") + "\n  Si no es la del negocio: node instalar.mjs salir\n  Sigue: node instalar.mjs publicar");
 }
 function salir() {
   const f = ficha(); if (!f) throw falla("Todavía no hay ninguna cuenta abierta.");
@@ -220,6 +224,7 @@ const enBase = (f, texto) => { const a = path.join(ARM, ".paso.sql"); escribir(a
 const consulta = (f, s) => { const j = datosDe(wr("d1 execute " + f.proyecto + " --remote --json --command " + q(s), { f }).t); if (!j || !j[0] || !j[0].results) throw falla("No pude leer su base."); return j[0].results; };
 /* Su base crece con cada versión: las tablas nuevas se crean y a las de antes se les suma la columna que les falte. Nunca se borra nada. */
 export async function columnasQueFaltan(nuevo, suyas) {
+  process.removeAllListeners("warning");   // Node avisa en inglés que su base de datos es nueva: aquí solo compara tablas
   const { DatabaseSync } = await import("node:sqlite"), a = new DatabaseSync(":memory:"), b = new DatabaseSync(":memory:"), out = [];
   a.exec(nuevo); suyas.forEach((s) => { try { b.exec(s); } catch (e) { /* índice de una tabla que no está */ } });
   const cols = (db, t) => db.prepare("PRAGMA table_info(" + t + ")").all();
@@ -232,8 +237,20 @@ export async function columnasQueFaltan(nuevo, suyas) {
   }
   a.close(); b.close(); return out;
 }
+/* Su proyecto en Cloudflare. Nunca se publica encima de otra cosa suya: si ya había uno con ese nombre y no contesta como este sistema, se frena. */
+async function ponerProyecto(f) {
+  const busca = () => (datosDe(wr("pages project list --json", { f }).t) || []).find((x) => x["Project Name"] === f.proyecto);
+  const dir = (p) => String(p["Project Domains"] || "").split(/,\s*/).find((d) => /^[a-z0-9-]+\.pages\.dev$/.test(d));
+  let p = busca();
+  if (p && !f.creado && !f.publicado && !/^\d{14}$/.test((await versionEn(dir(p) || nube(f))) || "")) throw falla("En esa cuenta ya hay algo publicado con el nombre «" + f.proyecto + "» y no es este sistema. No lo toco. Ponle otro nombre y repite:\n  node instalar.mjs ficha --proyecto " + f.proyecto.slice(0, 24) + "-app");
+  if (!p) { wr("pages project create " + f.proyecto + " --production-branch main", { f }); f.creado = true; guardar(f); p = busca(); if (!p) throw falla("Su proyecto no quedó creado."); di("✓ Su proyecto: " + f.proyecto); }
+  f.creado = true;
+  const d = dir(p); if (d && d !== nube(f)) { f.nube = d; di("  La dirección " + f.proyecto + ".pages.dev ya era de otro: la suya es " + d); }
+  guardar(f);
+}
 async function ponerAlDia(f) {
   const nuevo = leer(path.join(SIS, "base/esquema.sql")), suyas = consulta(f, "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND type = 'table' AND name NOT GLOB '_cf*' AND name NOT GLOB 'sqlite*' AND name NOT GLOB 'd1_*'").map((x) => x.sql);
+  if (suyas.length && !suyas.some((s) => /^CREATE TABLE\s+(IF NOT EXISTS\s+)?["'`[]?talleres\b/i.test(s))) { delete f.base_id; guardar(f); throw falla("La base «" + f.proyecto + "» de esa cuenta tiene datos de otra cosa. No la toco: avísale a FuncioMatic."); }
   const mas = suyas.length ? await columnasQueFaltan(nuevo, suyas) : [];
   enBase(f, (mas.length ? mas.join("\n") + "\n" : "") + nuevo);
   di("✓ Su base está al día" + (suyas.length ? " (" + mas.length + " columnas nuevas)." : ": creada."));
@@ -253,9 +270,9 @@ function ponerLlaves(f) {
 }
 async function subir(f) {
   wr("pages deploy publico --project-name " + f.proyecto + " --branch main --commit-dirty=true", { f });
-  const url = "https://" + f.proyecto + ".pages.dev", v = json(path.join(ARM, "publico/version.json")).v, tope = Date.now() + (Number(process.env.FM_ESPERA) || 90) * 1000;
+  const url = "https://" + nube(f), v = json(path.join(ARM, "publico/version.json")).v, tope = Date.now() + (Number(process.env.FM_ESPERA) || 90) * 1000;
   let visto = null;
-  while (Date.now() < tope && visto !== v) { visto = await versionEn(f.proyecto + ".pages.dev"); if (visto !== v) await new Promise((s) => setTimeout(s, 2500)); }
+  while (Date.now() < tope && visto !== v) { visto = await versionEn(nube(f)); if (visto !== v) await new Promise((s) => setTimeout(s, 2500)); }
   if (visto !== v) throw falla("Se subió, pero " + url + " todavía no contesta con la versión nueva. Espera unos minutos y corre: node instalar.mjs");
   f.publicado = { v, fecha: new Date().toISOString().slice(0, 10) }; guardar(f);
   di("✓ En vivo y comprobado: " + url);
@@ -270,6 +287,7 @@ async function publicar(op) {
   const c = cuenta(f, op.cuenta); f.cuenta = c.id; guardar(f); di("Cuenta: " + c.name);
   const primera = !f.publicado;
   if (f.dominio && !f.en_dominio && f.publicado && (await versionEn(f.dominio)) === f.publicado.v) { f.en_dominio = true; guardar(f); di("✓ Su dominio ya contesta: sus enlaces salen con " + f.dominio); }
+  await ponerProyecto(f);
   if (!f.base_id) {
     const busca = () => (datosDe(wr("d1 list --json", { f }).t) || []).find((x) => x.name === f.proyecto);
     if (!busca()) wr("d1 create " + f.proyecto, { f });
@@ -278,8 +296,6 @@ async function publicar(op) {
   ({ f } = armar());
   await ponerAlDia(f);
   enBase(f, filas(f));
-  const proyectos = datosDe(wr("pages project list --json", { f }).t) || [];
-  if (!proyectos.some((x) => x["Project Name"] === f.proyecto)) { wr("pages project create " + f.proyecto + " --production-branch main", { f }); di("✓ Su proyecto: " + f.proyecto); }
   const correos = ponerLlaves(f), url = await subir(f);
   if (primera) { const k = codigo(f); enBase(f, k.sql); di(comoEntrar(f, k.c, url)); }
   di("LO QUE SIGUE");
