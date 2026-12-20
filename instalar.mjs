@@ -82,6 +82,7 @@ async function pedirClave() {
     throw falla("Se acabó la espera. Vuelve a correr: node instalar.mjs clave");
   } finally { fs.rmSync(CLAVE, { force: true }); }
 }
+const RUBRO = () => json(path.join(SIS, ".version.json")).rubro;
 const version = () => (fs.existsSync(path.join(SIS, ".version.json")) ? json(path.join(SIS, ".version.json")).v : null);
 const ultima = () => json(path.join(AQUI, "version.json")).v;
 const dia = (v) => (/^\d{14}$/.test(v || "") ? v.slice(6, 8) + "-" + v.slice(4, 6) + "-" + v.slice(0, 4) + " " + v.slice(8, 10) + ":" + v.slice(10, 12) : "sin fecha");
@@ -100,6 +101,7 @@ export function hacerFicha(op) {
   if (!f.correo) throw falla("Falta el correo del dueño (con él entra a su panel): --correo …");
   if (op.whatsapp !== undefined) { const w = op.whatsapp.replace(/\D/g, ""); f.whatsapp = w.length === 9 ? "51" + w : w; if (!/^\d{10,15}$/.test(f.whatsapp)) throw falla("El WhatsApp va con sus 9 números."); }
   if (op.dominio !== undefined) { f.en_dominio = false; f.dominio = op.dominio.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, ""); if (f.dominio && !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(f.dominio)) throw falla("Ese dominio no parece un dominio: " + op.dominio); }
+  if (op.mesas !== undefined && RUBRO() !== "restaurante") throw falla("Este sistema no lleva mesas: quita --mesas.");
   if (op.mesas !== undefined) { f.mesas = Math.round(Number(op.mesas)); if (!(f.mesas >= 0 && f.mesas <= 200)) throw falla("¿Cuántas mesas? Un número de 0 a 200."); }
   for (const k of ["logo", "icono"]) if (op[k] !== undefined) {
     const [w, h, kb] = medidas(path.resolve(op[k]));
@@ -113,7 +115,7 @@ export function hacerFicha(op) {
   Object.assign(I, { nombre_comercial: f.nombre, firma: f.nombre }, f.lema ? { lema: f.lema } : {}, f.logo ? { logo: "/datos/" + f.slug + "/logo.png" } : {});
   if (f.whatsapp) { K.whatsapp = f.whatsapp; K.telefono = f.whatsapp.replace(/^51(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3"); }
   if (f.direccion) K.direccion = f.direccion; if (f.horario) K.horario = f.horario;
-  E.slug = f.slug; E.textos = { ...E.textos, intro_whatsapp: "Hola " + f.nombre + ", acabo de hacer mi pedido por la carta:" };
+  E.slug = f.slug; E.textos = { ...E.textos, intro_whatsapp: json(path.join(SIS, "plantilla/empresa.json")).textos.intro_whatsapp.replace(/^Hola .*?, /, () => "Hola " + f.nombre + ", ") };
   if (f.mesas !== undefined) C.servicio = { ...C.servicio, mesas: f.mesas };
   escribir(path.join(DAT, "empresa.json"), JSON.stringify(E, null, 1) + "\n"); escribir(path.join(DAT, "carta.json"), JSON.stringify(C, null, 1) + "\n");
   guardar(f);
@@ -121,10 +123,13 @@ export function hacerFicha(op) {
 }
 
 /* ---- 3 · ARMARLO: el paquete con su nombre, su dirección y sus datos ---- */
-/* Mientras no hay logo, un plato sobre fondo carbón: así la app de prueba también se puede instalar. Con él no se publica. */
-function plato(n) {
-  const px = Buffer.alloc(n * (n * 3 + 1)), m = (n - 1) / 2;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const r = Math.hypot(x - m, y - m) / n, c = r < 0.2 || (r > 0.27 && r < 0.33) ? [251, 248, 243] : [43, 38, 34]; px.set(c, y * (n * 3 + 1) + 1 + x * 3); }
+/* Mientras no hay logo, un dibujo de su rubro (un plato, una gota) con los colores de su ficha: así la app de prueba también se puede
+   instalar. Con él no se publica. */
+const DIBUJOS = { restaurante: (x, y) => { const r = Math.hypot(x, y); return r < 0.2 || (r > 0.27 && r < 0.33); },
+  detailing: (x, y) => Math.hypot(x, y - 0.08) < 0.2 || (y > -0.32 && y <= 0.0017 && Math.abs(x) < 0.573 * (y + 0.32)) };
+function sinLogo(n, marca) {
+  const px = Buffer.alloc(n * (n * 3 + 1)), m = (n - 1) / 2, va = DIBUJOS[RUBRO()] || DIBUJOS.restaurante, rgb = (h, o) => (/^#[0-9a-f]{6}$/i.test(h || "") ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : o), claro = rgb(marca.fondo, [251, 248, 243]), tinta = rgb(marca.texto, [43, 38, 34]);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) px.set(va((x - m) / n, (y - m) / n) ? claro : tinta, y * (n * 3 + 1) + 1 + x * 3);
   const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; };
   const trozo = (t, d) => { const a = Buffer.alloc(8), z = Buffer.alloc(4); a.writeUInt32BE(d.length, 0); a.write(t, 4); z.writeUInt32BE(crc(Buffer.concat([a.subarray(4), d]))); return Buffer.concat([a, d, z]); };
   const cab = Buffer.alloc(13); cab.writeUInt32BE(n, 0); cab.writeUInt32BE(n, 4); cab.set([8, 2, 0, 0, 0], 8);
@@ -142,7 +147,7 @@ export function armar({ prueba } = {}) {
   fs.rmSync(D, { recursive: true, force: true }); fs.cpSync(DAT, D, { recursive: true });
   E.identidad.dominio = casa(f); escribir(path.join(D, "empresa.json"), JSON.stringify(E));
   const propio = fs.existsSync(path.join(DAT, "icono.png")) ? path.join(DAT, "icono.png") : f.logo && f.logo[0] === f.logo[1] && f.logo[0] >= 192 ? path.join(DAT, "logo.png") : null;
-  const lado = propio ? medidas(propio)[0] : 512, img = propio ? fs.readFileSync(propio) : plato(512);
+  const lado = propio ? medidas(propio)[0] : 512, img = propio ? fs.readFileSync(propio) : sinLogo(512, E.marca || {});
   for (const s of ["32", "192", "512", "maskable"]) fs.writeFileSync(path.join(D, "icono-" + s + ".png"), img);
   const icono = (s, mas) => ({ src: "/datos/" + f.slug + "/icono-" + s + ".png", sizes: lado + "x" + lado, type: "image/png", ...(mas ? { purpose: "maskable" } : {}) });
   const M = { id: "/" + f.slug, name: f.nombre, short_name: f.nombre.slice(0, 18), description: (E.identidad || {}).lema || "", start_url: "/?cliente=" + f.slug, scope: "/", display: "standalone", background_color: fondo, theme_color: fondo, lang: "es-PE", icons: [icono("512"), icono("maskable", 1)] };
@@ -308,7 +313,7 @@ async function actualizar(op) {
   if (version() !== ultima()) throw falla("Hay una versión más nueva en esta carpeta (" + dia(ultima()) + "). Ábrela primero: node instalar.mjs clave");
   cuenta(f, op.cuenta); armar();
   await ponerAlDia(f); ponerLlaves(f); await subir(f);
-  di("Lo que el dueño guardó en su panel (carta, precios, equipo) no se toca: vive en su base.");
+  di("Lo que el dueño guardó en su panel (sus precios, su equipo, sus datos) no se toca: vive en su base.");
 }
 
 /* ---- 5 · PROBARLO EN ESTA COMPUTADORA ---- */
@@ -318,7 +323,7 @@ function probar() {
   wr("d1 execute " + f.proyecto + " --local --yes --persist-to " + q(base) + " --file=.paso.sql"); fs.rmSync(a, { force: true });
   escribir(path.join(ARM, ".dev.vars"), Object.entries(L).map(([x, v]) => x + "='" + v + "'").join("\n") + "\n");
   const url = "http://" + f.slug + ".localhost:" + PUERTO;
-  di("Prendido en " + url + " (solo en esta computadora; para apagarlo, Ctrl + C).\n  Carta:   " + url + "/\n  Tablets: " + url + "/inicio\n  Panel:   " + url + "/mi-panel" + "\n" + comoEntrar(f, k.c, url));
+  di("Prendido en " + url + " (solo en esta computadora; para apagarlo, Ctrl + C).\n  " + "Carta:".padEnd(9) + url + "/\n  Tablets: " + url + "/inicio\n  Panel:   " + url + "/mi-panel" + "\n" + comoEntrar(f, k.c, url));
   const p = spawn(W + " pages dev publico --port " + PUERTO + " --ip 127.0.0.1 --persist-to " + q(base), { cwd: ARM, shell: true, stdio: "inherit", env: { ...process.env, WRANGLER_HIDE_BANNER: "true", WRANGLER_SEND_METRICS: "false" } });
   p.on("exit", (c) => process.exit(c || 0));
 }
