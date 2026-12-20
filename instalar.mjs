@@ -263,7 +263,7 @@ async function ponerAlDia(f) {
 /* Las llaves que el sistema se hace solo. Se crean aquí, van directo a su Cloudflare y no quedan en esta computadora. */
 export function llaves() {
   const j = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }), b = (x) => Buffer.from(x, "base64url");
-  return { VAPID_PUBLICA: Buffer.concat([Buffer.from([4]), b(j.x), b(j.y)]).toString("base64url"), VAPID_PRIVADA: JSON.stringify({ kty: "EC", crv: "P-256", d: j.d, x: j.x, y: j.y }), MONEDAS_LLAVE: crypto.randomBytes(32).toString("hex"), PIN_LLAVE: crypto.randomBytes(32).toString("hex") };
+  return { VAPID_PUBLICA: Buffer.concat([Buffer.from([4]), b(j.x), b(j.y)]).toString("base64url"), VAPID_PRIVADA: JSON.stringify({ kty: "EC", crv: "P-256", d: j.d, x: j.x, y: j.y }), MONEDAS_LLAVE: crypto.randomBytes(32).toString("hex"), PIN_LLAVE: crypto.randomBytes(32).toString("hex"), CODIGO_LLAVE: crypto.randomBytes(32).toString("hex") };
 }
 function ponerLlaves(f) {
   const hay = wr("pages secret list --project-name " + f.proyecto, { f, calla: 1 }).t, L = llaves();
