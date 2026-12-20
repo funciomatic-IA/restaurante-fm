@@ -9,7 +9,14 @@ El sistema de FuncioMatic para carta, pedidos, cocina, caja y panel de un restau
 
 ## Instalarlo a mano
 
-Necesitas [Git](https://git-scm.com) y [Node 22.13 o más nuevo](https://nodejs.org).
+Necesitas [Git](https://git-scm.com) y [Node 22.13 o más nuevo](https://nodejs.org). En un Windows que no los tiene, abre PowerShell:
+
+```
+winget install Git.Git
+winget install OpenJS.NodeJS.LTS
+```
+
+Cierra esa ventana, abre otra y sigue:
 
 ```
 git clone https://github.com/funciomatic-pe/restaurante-fm

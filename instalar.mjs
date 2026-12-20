@@ -5,12 +5,15 @@
      node instalar.mjs clave        abre el paquete con la clave de instalación (se escribe en un archivo, no en el chat)
      node instalar.mjs ficha  --nombre "…" --correo "…" --whatsapp "…" [--dominio …] [--direccion "…"] [--horario "…"] [--lema "…"] [--mesas 12] [--logo ruta.png] [--icono ruta.png]
      node instalar.mjs probar       lo prende en esta computadora, con su propia base de prueba
+     node instalar.mjs entrar       abre el navegador para entrar a la cuenta de Cloudflare del negocio (salir: la cierra)
      node instalar.mjs publicar --cuenta <id>   lo pone en internet, en la cuenta de Cloudflare del negocio
      node instalar.mjs codigo       un código para que el dueño entre a su panel (dura 20 minutos)
+     node instalar.mjs correos      guarda la llave de Resend del negocio, para que el código llegue solo a su correo
      node instalar.mjs actualizar   pasa su sistema a la versión nueva, sin tocar lo que el dueño ya guardó
 
    Lo del negocio queda en local/ y no se sube a ningún repositorio. No pide ni guarda contraseñas. Necesita Node 22.13 o más nuevo. */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
@@ -164,21 +167,52 @@ const comoEntrar = (f, c, donde) => "\nPARA QUE ENTRE EL DUEÑO (dura 20 minutos
 
 /* ---- 4 · CLOUDFLARE, con la sesión del negocio ---- */
 const W = process.env.FM_WRANGLER || "npx --yes wrangler@4", q = (x) => "\"" + String(x).replace(/"/g, "\\\"") + "\"";
+/* La sesión de cada negocio vive en su propia carpeta: instalar a uno no cierra ni usa la de otro en la misma computadora. Y nada se
+   escribe con npx: en un Windows nuevo, PowerShell no lo deja correr. */
+function ambiente(f) {
+  const g = f || ficha(); if (!g) return process.env;
+  const d = path.join(process.env.FM_SESIONES || path.join(os.homedir(), ".funciomatic", "sesiones"), g.proyecto); fs.mkdirSync(d, { recursive: true });
+  return { ...process.env, XDG_CONFIG_HOME: d, WRANGLER_HIDE_BANNER: "true", WRANGLER_SEND_METRICS: "false", ...(g.cuenta ? { CLOUDFLARE_ACCOUNT_ID: g.cuenta } : {}) };
+}
+const aLaVista = (args, f) => spawnSync(W + " " + args, { cwd: AQUI, shell: true, stdio: "inherit", env: ambiente(f) }).status === 0;
 function wr(args, { f, entrada, calla, cwd = ARM } = {}) {
-  const r = spawnSync(W + " " + args, { cwd, shell: true, encoding: "utf8", input: entrada, maxBuffer: 1 << 28, env: { ...process.env, WRANGLER_HIDE_BANNER: "true", WRANGLER_SEND_METRICS: "false", ...(f && f.cuenta ? { CLOUDFLARE_ACCOUNT_ID: f.cuenta } : {}) } });
+  const r = spawnSync(W + " " + args, { cwd, shell: true, encoding: "utf8", input: entrada, maxBuffer: 1 << 28, env: ambiente(f) });
   if (r.status !== 0 && !calla) throw falla("Cloudflare no aceptó «" + args.split(" ").slice(0, 3).join(" ") + "»:\n" + (r.stderr || r.stdout || "").replace(/\u001b\[[0-9;]*m/g, "").trim().split("\n").slice(0, 8).join("\n"));
   return { ok: r.status === 0, t: r.stdout || "" };
 }
 const datosDe = (t) => { const i = t.search(/[[{]/); try { return JSON.parse(t.slice(i)); } catch (e) { return null; } };
+const esLaCasa = (id) => crypto.createHash("sha256").update(id).digest("hex") === CUENTA_DE_LA_CASA;
+const abierta = () => { const s = datosDe(wr("whoami --json", { calla: 1, cwd: AQUI }).t); return s && s.loggedIn ? s.accounts || [] : null; };
+function entrar() {
+  const f = ficha(); if (!f) throw falla("Primero la ficha del negocio: node instalar.mjs ficha …");
+  let c = abierta();
+  if (!c) {
+    di("Se abre el navegador. La persona entra con la cuenta de Cloudflare DEL NEGOCIO y toca «Allow».");
+    if (!aLaVista("login", f) || !(c = abierta())) throw falla("No se llegó a entrar. Vuelve a correr: node instalar.mjs entrar");
+  }
+  if (c.some((x) => esLaCasa(x.id))) throw falla("Esa es la cuenta de FuncioMatic y el negocio va en la suya. Ciérrala con: node instalar.mjs salir   y entra con la de él.");
+  di("✓ Cuenta abierta para " + f.nombre + ": " + c.map((x) => x.name).join(", ") + "\n  Si no es la del negocio: node instalar.mjs salir\n  Sigue: node instalar.mjs publicar");
+}
+function salir() {
+  const f = ficha(); if (!f) throw falla("Todavía no hay ninguna cuenta abierta.");
+  if (abierta() && !aLaVista("logout", f)) throw falla("No se pudo cerrar la cuenta.");
+  di("✓ Cerrada. Para entrar con la del negocio: node instalar.mjs entrar");
+}
+function ponerCorreos() {
+  const f = ficha(); if (!f || !f.publicado) throw falla("Primero se publica: node instalar.mjs publicar");
+  cuenta(f); di("Pega aquí la llave de Resend del negocio (no se ve mientras la pegas) y toca Enter.");
+  if (!aLaVista("pages secret put RESEND_API_KEY --project-name " + f.proyecto, f)) throw falla("La llave no quedó guardada.");
+  di("✓ Guardada. Sale con la próxima publicación: node instalar.mjs publicar");
+}
 function cuenta(f, pedida) {
-  const s = datosDe(wr("whoami --json", { calla: 1, cwd: AQUI }).t);
-  if (!s || !s.loggedIn) throw falla("Falta entrar a Cloudflare con la cuenta DEL NEGOCIO. Corre esto, se abre el navegador y la persona entra:\n  npx wrangler@4 login");
+  const s = { accounts: abierta() };
+  if (!s.accounts) throw falla("Falta entrar a Cloudflare con la cuenta DEL NEGOCIO: node instalar.mjs entrar");
   const cuentas = s.accounts || [], id = pedida || f.cuenta;
   const lista = cuentas.map((c) => "  " + c.id + "  " + c.name).join("\n");
   if (!id) throw falla("Confirma que esta cuenta es del negocio y repite con su número:\n" + lista + "\n  node instalar.mjs publicar --cuenta <número>");
   const c = cuentas.find((x) => x.id === id);
   if (!c) throw falla("Esta sesión no puede entrar a la cuenta " + id + ". Las que tiene:\n" + lista);
-  if (crypto.createHash("sha256").update(id).digest("hex") === CUENTA_DE_LA_CASA) throw falla("Esa es la cuenta de FuncioMatic. El negocio va en la suya: npx wrangler@4 logout, y entra con la de él.");
+  if (esLaCasa(id)) throw falla("Esa es la cuenta de FuncioMatic. El negocio va en la suya: node instalar.mjs salir, y entra con la de él.");
   if (f.cuenta && f.cuenta !== id) throw falla("Este negocio ya vive en la cuenta " + f.cuenta + ": no se instala en otra.");
   return c;
 }
@@ -250,7 +284,7 @@ async function publicar(op) {
   if (primera) { const k = codigo(f); enBase(f, k.sql); di(comoEntrar(f, k.c, url)); }
   di("LO QUE SIGUE");
   if (f.dominio && !f.en_dominio) di("  · Su dominio: en su Cloudflare → Workers & Pages → " + f.proyecto + " → Custom domains → «Set up a custom domain» → " + f.dominio + " (y otra vez con www." + f.dominio + "). Cuando abra, corre otra vez «publicar»: recién ahí sus enlaces y sus QR salen con él.");
-  if (!correos) di("  · Los correos: para que el código llegue solo, en la cuenta de Resend del negocio se verifica " + (f.dominio ? "avisos." + f.dominio : "su dominio") + " y la persona pega su llave con:\n      npx wrangler@4 pages secret put RESEND_API_KEY --project-name " + f.proyecto + "\n    Mientras tanto, para entrar: node instalar.mjs codigo");
+  if (!correos) di("  · Los correos: para que el código llegue solo, en la cuenta de Resend del negocio se verifica " + (f.dominio ? "avisos." + f.dominio : "su dominio") + " y la persona pega su llave con: node instalar.mjs correos\n    Mientras tanto, para entrar: node instalar.mjs codigo");
   di("  · Anótalo en el tablero de FuncioMatic, «Mis clientes»: " + f.nombre + " · " + (f.dominio || casa(f)));
 }
 async function actualizar(op) {
@@ -279,7 +313,7 @@ export function siguiente() {
   if (!v) return ["El paquete está cerrado.", "node instalar.mjs clave"];
   if (v !== ultima()) return ["Hay una versión más nueva: " + dia(ultima()) + " (abierta: " + dia(v) + ").", "node instalar.mjs clave" + (f && f.publicado ? "   y después   node instalar.mjs actualizar" : "")];
   if (!f) return ["Falta la ficha del negocio.", "node instalar.mjs ficha --nombre \"…\" --correo … --whatsapp … --logo …"];
-  if (!f.publicado) return [f.nombre + " está listo para probarse aquí y después publicarse.", "node instalar.mjs probar   y después   node instalar.mjs publicar"];
+  if (!f.publicado) return [f.nombre + " está listo para probarse aquí y después publicarse.", "node instalar.mjs probar   y después   node instalar.mjs entrar"];
   if (f.publicado.v !== v) return [f.nombre + " tiene la versión " + dia(f.publicado.v) + " y la nueva ya está abierta.", "node instalar.mjs actualizar"];
   return [f.nombre + " está al día (" + dia(v) + "), en https://" + casa(f), "nada: cuando FuncioMatic avise de una versión nueva, git pull"];
 }
@@ -289,10 +323,13 @@ async function principal([que, ...a]) {
   if (que === "clave") return pedirClave();
   if (que === "ficha") { const f = hacerFicha(op); return di("✓ Ficha de " + f.nombre + ": " + (f.dominio || casa(f)) + " · entra con " + f.correo + (f.logo ? "" : "\n  Falta su logo (--logo): sin él se puede probar, pero no publicar.")); }
   if (que === "probar") return probar();
+  if (que === "entrar") return entrar();
+  if (que === "salir") return salir();
+  if (que === "correos") return ponerCorreos();
   if (que === "publicar") return publicar(op);
   if (que === "actualizar") return actualizar(op);
   if (que === "codigo") { const f = ficha(); if (!f || !f.publicado) throw falla("Todavía no está publicado."); cuenta(f, op.cuenta); const k = codigo(f); enBase(f, k.sql); return di(comoEntrar(f, k.c, "https://" + casa(f))); }
-  if (que) throw falla("No conozco «" + que + "». Son: clave, ficha, probar, publicar, codigo, actualizar.");
+  if (que) throw falla("No conozco «" + que + "». Son: clave, ficha, probar, entrar, publicar, codigo, correos, actualizar, salir.");
   const [voy, sigue] = siguiente(); di("Restaurante FM\n  " + voy + "\n  Sigue: " + sigue);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) principal(process.argv.slice(2)).catch((e) => { console.error(e.mia ? "✗ " + e.message : e); process.exit(1); });
