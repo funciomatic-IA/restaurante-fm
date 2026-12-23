@@ -19,7 +19,7 @@ winget install OpenJS.NodeJS.LTS
 Cierra esa ventana, abre otra y sigue:
 
 ```
-git clone https://github.com/funciomatic-pe/restaurante-fm
+git clone https://github.com/funciomatic-IA/restaurante-fm
 cd restaurante-fm
 node instalar.mjs
 ```
